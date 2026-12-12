@@ -1,0 +1,230 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/lc_bg">
+
+    <!-- ───────── Écran de liage ───────── -->
+    <ScrollView
+        android:id="@+id/linkScroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:gravity="center_horizontal"
+            android:paddingHorizontal="20dp"
+            android:paddingVertical="28dp">
+
+            <ImageView
+                android:layout_width="92dp"
+                android:layout_height="92dp"
+                android:src="@drawable/logo"
+                android:layout_marginTop="12dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Livechat"
+                android:textColor="@color/lc_text"
+                android:textSize="30sp"
+                android:textStyle="bold"
+                android:layout_marginTop="12dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Reçois les livechats de ton serveur Discord, en fenêtre flottante par-dessus tes autres apps."
+                android:textColor="@color/lc_text_dim"
+                android:textAlignment="center"
+                android:layout_marginTop="8dp"
+                android:paddingHorizontal="12dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="@drawable/bg_card"
+                android:padding="18dp"
+                android:layout_marginTop="22dp">
+
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:textColor="@color/lc_text"
+                    android:text="1.  Dans Discord, tape /link et choisis tes serveurs." />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:textColor="@color/lc_text" android:layout_marginTop="10dp"
+                    android:text="2.  Copie le lien que le bot te donne." />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:textColor="@color/lc_text" android:layout_marginTop="10dp"
+                    android:text="3.  Reviens ici et colle-le ci-dessous." />
+            </LinearLayout>
+
+            <EditText
+                android:id="@+id/linkInput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Colle ton lien Livechat ici"
+                android:textColorHint="@color/lc_text_dim"
+                android:textColor="@color/lc_text"
+                android:background="@drawable/bg_input"
+                android:padding="14dp"
+                android:minLines="1"
+                android:maxLines="3"
+                android:inputType="textMultiLine"
+                android:layout_marginTop="18dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="10dp">
+
+                <TextView
+                    android:id="@+id/pasteBtn"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Coller"
+                    android:textColor="@color/lc_text"
+                    android:textAlignment="center"
+                    android:background="@drawable/bg_input"
+                    android:paddingVertical="13dp"
+                    android:layout_marginEnd="5dp" />
+
+                <TextView
+                    android:id="@+id/linkBtn"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Lier mon Livechat"
+                    android:textStyle="bold"
+                    android:textColor="@color/lc_text"
+                    android:textAlignment="center"
+                    android:background="@drawable/bg_button_brand"
+                    android:paddingVertical="13dp"
+                    android:layout_marginStart="5dp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/linkError"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/lc_red"
+                android:textAlignment="center"
+                android:layout_marginTop="12dp"
+                android:visibility="gone" />
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- ───────── Écran « en écoute » ───────── -->
+    <LinearLayout
+        android:id="@+id/liveRoot"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingHorizontal="20dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="10dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+            <ImageView android:layout_width="36dp" android:layout_height="36dp" android:src="@drawable/logo" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:text="Livechat" android:textColor="@color/lc_text" android:textSize="22sp"
+                android:textStyle="bold" android:layout_marginStart="10dp" />
+            <View android:id="@+id/liveDot" android:layout_width="12dp" android:layout_height="12dp"
+                android:background="@drawable/bg_card" />
+        </LinearLayout>
+
+        <!-- Carte permission overlay -->
+        <LinearLayout
+            android:id="@+id/permCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_card"
+            android:padding="16dp"
+            android:layout_marginTop="12dp"
+            android:visibility="gone">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="@color/lc_text"
+                android:text="Pour afficher les livechats par-dessus tes autres apps, autorise « Afficher par-dessus les autres applications »." />
+            <TextView android:id="@+id/permBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="Autoriser l'affichage" android:textStyle="bold" android:textColor="@color/lc_text"
+                android:textAlignment="center" android:background="@drawable/bg_button_brand"
+                android:paddingVertical="13dp" android:layout_marginTop="12dp" />
+        </LinearLayout>
+
+        <!-- Aperçu en direct -->
+        <com.couscouscorp.livechat.overlay.OverlayView
+            android:id="@+id/preview"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_preview"
+            android:layout_marginTop="12dp" />
+
+        <TextView
+            android:id="@+id/statusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Connexion…"
+            android:textColor="@color/lc_text_dim"
+            android:textAlignment="center"
+            android:layout_marginTop="10dp" />
+
+        <TextView
+            android:id="@+id/toggleBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Mettre en pause"
+            android:textStyle="bold"
+            android:textColor="@color/lc_text"
+            android:textAlignment="center"
+            android:background="@drawable/bg_button_brand"
+            android:paddingVertical="15dp"
+            android:layout_marginTop="10dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="10dp">
+            <TextView android:id="@+id/testBtn" android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:text="Tester l'affichage" android:textColor="@color/lc_text"
+                android:textAlignment="center" android:background="@drawable/bg_input"
+                android:paddingVertical="12dp" android:layout_marginEnd="5dp" />
+            <TextView android:id="@+id/discordBtn" android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:text="Discord" android:textColor="@color/lc_text"
+                android:textAlignment="center" android:background="@drawable/bg_input"
+                android:paddingVertical="12dp" android:layout_marginStart="5dp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/diagText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/lc_text_dim"
+            android:textSize="11sp"
+            android:layout_marginTop="10dp" />
+
+        <TextView
+            android:id="@+id/unlinkBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Délier ce Livechat"
+            android:textColor="@color/lc_red"
+            android:textSize="13sp"
+            android:layout_gravity="center_horizontal"
+            android:padding="10dp"
+            android:layout_marginTop="4dp" />
+    </LinearLayout>
+</FrameLayout>

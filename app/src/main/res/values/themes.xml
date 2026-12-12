@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Livechat" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/lc_bg</item>
+        <item name="colorPrimary">@color/lc_green</item>
+        <item name="android:statusBarColor">@color/lc_bg</item>
+        <item name="android:navigationBarColor">@color/lc_bg</item>
+    </style>
+</resources>

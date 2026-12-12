@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="lc_bg">#0B0C10</color>
+    <color name="lc_card">#15171E</color>
+    <color name="lc_green">#00FF46</color>
+    <color name="lc_blue">#4F6BFF</color>
+    <color name="lc_purple">#9A4BFF</color>
+    <color name="lc_text">#FFFFFF</color>
+    <color name="lc_text_dim">#9BA0AB</color>
+    <color name="lc_red">#FF4D4D</color>
+    <color name="lc_orange">#FFA23A</color>
+</resources>
