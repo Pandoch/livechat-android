@@ -2,7 +2,7 @@ package com.couscouscorp.livechat.overlay
 
 import android.content.Context
 import android.media.MediaPlayer
-import android.os.Choreographer
+import android.view.Choreographer
 import com.couscouscorp.livechat.discord.DiscordRest
 import com.couscouscorp.livechat.discord.MediaEvent
 import com.couscouscorp.livechat.discord.MediaKind
