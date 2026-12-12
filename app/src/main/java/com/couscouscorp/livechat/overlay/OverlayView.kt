@@ -8,10 +8,8 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.View
 import com.couscouscorp.livechat.discord.MediaKind
@@ -27,11 +25,11 @@ class FrameState(
 )
 
 /**
- * Dessine l'overlay au plus près de OverlayWindow.xaml / FrameComposer.swift.
- * Utilisé à la fois dans la fenêtre overlay (par-dessus les autres apps) et dans l'aperçu de l'app.
+ * Dessine l'overlay au plus près de overlay.html / OverlayWindow (WPF).
+ * Toutes les mesures sont celles du PC (en px CSS) converties en dp, pour un rendu identique.
  *
- * En mode fenêtre, pour une VIDÉO, la zone média est laissée transparente : la vidéo est affichée
- * par une TextureView placée dessous par le service. En mode aperçu, on peint un fond + ▶.
+ * En mode fenêtre, pour une VIDÉO, la zone média est laissée transparente : la vidéo est
+ * affichée par une TextureView placée dessous par le service.
  */
 class OverlayView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
@@ -44,27 +42,40 @@ class OverlayView @JvmOverloads constructor(
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
+    private val d get() = resources.displayMetrics.density
+    private fun dp(v: Float) = v * d
+
+    // Constantes de overlay.html
+    private val SidePad get() = dp(16f)
+    private val TopPad get() = dp(40f)
+    private val BottomPlain get() = dp(24f)
+    private val BottomCapMin get() = dp(110f)
+    private val Corner get() = dp(18f)
+    private val MaxBoxW get() = dp(900f)
+    private val AudioW get() = dp(520f)
+    private val AudioH get() = dp(220f)
+    private val radiusDp get() = dp(22f)
+    private val avatarD get() = dp(66f)
+    private val ringW get() = dp(3.5f)
+    private val closeD get() = dp(44f)
+
     fun update(s: FrameState?) {
         state = s
         invalidate()
     }
 
-    /** Rectangle média courant (en px, dans le repère de la vue), pour positionner la TextureView vidéo. */
-    fun currentMediaRect(): RectF? {
-        val st = state ?: return null
-        val canvasW = width.toFloat(); val canvasH = height.toFloat()
-        if (canvasW <= 0 || canvasH <= 0) return null
-        val hasCaption = !st.media.event.fullscreen && st.media.event.text.isNotBlank()
-        return computeLayout(st.media.naturalW, st.media.naturalH, canvasW, canvasH,
-            st.media.event.fullscreen, hasCaption, st.media.kind == MediaKind.AUDIO).rect
-    }
+    private fun alignNow(): Prefs.Align =
+        if (width > height) Prefs.landscapeAlign(context) else Prefs.Align.CENTER
 
-    fun currentCornerRadius(): Float {
-        val st = state ?: return 0f
-        val canvasW = width.toFloat(); val canvasH = height.toFloat()
-        val hasCaption = !st.media.event.fullscreen && st.media.event.text.isNotBlank()
-        return computeLayout(st.media.naturalW, st.media.naturalH, canvasW, canvasH,
-            st.media.event.fullscreen, hasCaption, st.media.kind == MediaKind.AUDIO).radius
+    fun currentMediaRect(): RectF? = computeLayout()?.rect
+    fun currentCornerRadius(): Float = computeLayout()?.radius ?: 0f
+
+    /** Rectangle (repère vue) de la croix de fermeture, pour la petite fenêtre tactile du service. */
+    fun closeButtonRect(): RectF? {
+        val l = computeLayout() ?: return null
+        val cx = l.rect.right - dp(8f) - closeD / 2
+        val cy = l.rect.top
+        return RectF(cx - closeD / 2, cy - closeD / 2, cx + closeD / 2, cy + closeD / 2)
     }
 
     fun currentAnim(): Anim {
@@ -72,121 +83,125 @@ class OverlayView @JvmOverloads constructor(
         return animation(st.elapsed, st.duration, st.media.event.fullscreen, st.media.kind == MediaKind.VIDEO)
     }
 
+    // ───────────────────────── mise en page ─────────────────────────
+
+    class Layout(val rect: RectF, val radius: Float, val bottom: Float)
+
+    private fun computeLayout(): Layout? {
+        val st = state ?: return null
+        val cw = width.toFloat(); val ch = height.toFloat()
+        if (cw <= 0 || ch <= 0) return null
+        val ev = st.media.event
+        val natW = max(1f, st.media.naturalW); val natH = max(1f, st.media.naturalH)
+
+        if (ev.fullscreen) {
+            val s = min(cw / natW, ch / natH)
+            val w = natW * s; val h = natH * s
+            return Layout(RectF((cw - w) / 2, (ch - h) / 2, (cw - w) / 2 + w, (ch - h) / 2 + h), 0f, 0f)
+        }
+
+        val boxW = min(MaxBoxW, max(dp(400f), cw - dp(80f)))
+        val boxH = min(ch * 0.84f, max(dp(400f), ch - dp(80f)))
+        val hasCaption = ev.text.isNotBlank()
+        val isAudio = st.media.kind == MediaKind.AUDIO
+
+        var bottom = if (hasCaption) BottomCapMin else BottomPlain
+        if (hasCaption) {
+            val lines = captionLines(ev.text, min(boxW - dp(40f), min(dp(720f), boxW - 2 * SidePad)))
+            val lineH = dp(42f) * 1.12f
+            bottom = max(bottom, lines * lineH + dp(14f))
+            bottom = min(bottom, max(BottomCapMin, (boxH - TopPad) * 0.45f))
+        }
+
+        val maxW = max(dp(40f), boxW - 2 * SidePad)
+        val maxH = max(dp(40f), boxH - TopPad - bottom)
+        val maxUpscale = if (isAudio) 1f else 2f
+        var scale = min(min(maxW / natW, maxH / natH), maxUpscale)
+        var w = natW * scale; var h = natH * scale
+        if (w < dp(220f)) { val k = dp(220f) / w; w = dp(220f); h = min(maxH, h * k) }
+
+        val cardH = TopPad + h + bottom
+        val frameTop = max(TopPad, (ch - cardH) / 2 + TopPad)
+        val frameLeft = when (alignNow()) {
+            Prefs.Align.LEFT -> Corner + SidePad
+            Prefs.Align.RIGHT -> cw - Corner - SidePad - w
+            Prefs.Align.CENTER -> (cw - w) / 2
+        }
+        return Layout(RectF(frameLeft, frameTop, frameLeft + w, frameTop + h), radiusDp, bottom)
+    }
+
     override fun onDraw(canvas: Canvas) {
         val st = state ?: return
         val ev = st.media.event
-        val canvasW = width.toFloat(); val canvasH = height.toFloat()
-        if (canvasW <= 0 || canvasH <= 0) return
+        val cw = width.toFloat(); val ch = height.toFloat()
+        if (cw <= 0 || ch <= 0) return
+        val layout = computeLayout() ?: return
+        val media = layout.rect
         val fullscreen = ev.fullscreen
         val isVideoWindow = st.media.kind == MediaKind.VIDEO && !previewMode
 
-        // Fond (plein écran noir ; aperçu : fond sombre ; fenêtre : transparent)
-        if (fullscreen && !previewMode) {
-            // en fenêtre, le noir plein écran est géré par la TextureView/fond ; on garde transparent
-        } else if (previewMode) {
-            canvas.drawColor(OverlayTheme.canvasBg)
-        }
+        if (previewMode) canvas.drawColor(OverlayTheme.canvasBg)
 
         val anim = animation(st.elapsed, st.duration, fullscreen, st.media.kind == MediaKind.VIDEO)
-        val alpha255 = (anim.opacity * 255).toInt().coerceIn(0, 255)
+        val a = (anim.opacity * 255).toInt().coerceIn(0, 255)
 
         canvas.save()
-        // scale + translation autour du centre
-        canvas.translate(canvasW / 2f, canvasH / 2f)
+        canvas.translate(cw / 2f, ch / 2f)
         canvas.scale(anim.scale, anim.scale)
-        canvas.translate(-canvasW / 2f, -canvasH / 2f + anim.translateY)
+        canvas.translate(-cw / 2f, -ch / 2f + anim.translateY)
 
-        val hasCaption = !fullscreen && ev.text.isNotBlank()
-        val showHeader = !ev.noPseudo && !fullscreen
-        val layout = computeLayout(st.media.naturalW, st.media.naturalH, canvasW, canvasH,
-            fullscreen, hasCaption, st.media.kind == MediaKind.AUDIO)
-        val media = layout.rect
         val radius = if (fullscreen) 0f else layout.radius
 
-        // Ombre portée (mode normal)
+        // Ombre portée (décalée de 6 px, floutée)
         if (!fullscreen) {
             p.reset(); p.isAntiAlias = true
-            p.color = Color.argb((0.5 * alpha255).toInt(), 0, 0, 0)
-            p.setShadowLayer(canvasW * 0.03f, 0f, canvasH * 0.008f, Color.argb((0.5 * alpha255).toInt(), 0, 0, 0))
-            canvas.drawRoundRect(RectF(media.left, media.top + 6, media.right, media.bottom + 6), radius, radius, p)
+            p.color = Color.argb((0.5 * a).toInt(), 0, 0, 0)
+            p.setShadowLayer(dp(26f), 0f, dp(6f), Color.argb((0.5 * a).toInt(), 0, 0, 0))
+            canvas.drawRoundRect(RectF(media.left, media.top + dp(6f), media.right, media.bottom + dp(6f)), radius, radius, p)
             p.clearShadowLayer()
         }
 
-        // Cadre média (fond + clip arrondi). Pour la vidéo en fenêtre : on perce un trou transparent.
+        // Cadre + média (clip arrondi)
         val clip = Path().apply { addRoundRect(media, radius, radius, Path.Direction.CW) }
-        canvas.save()
-        canvas.clipPath(clip)
-
+        canvas.save(); canvas.clipPath(clip)
         if (isVideoWindow) {
-            // Rien dessiné dans la zone média : elle reste transparente, la TextureView
-            // (placée dessous par le service) montre la vidéo au travers.
+            // trou transparent : la TextureView montre la vidéo dessous
         } else {
             p.reset(); p.isAntiAlias = true
-            p.color = withAlpha(OverlayTheme.frameBg, alpha255)
+            p.color = withAlpha(if (fullscreen) Color.BLACK else OverlayTheme.frameBg, a)
             canvas.drawRect(media, p)
-
             when (st.media.kind) {
-                MediaKind.AUDIO -> drawAudioPanel(canvas, media, st.elapsed, alpha255)
+                MediaKind.AUDIO -> drawAudioPanel(canvas, media, st.elapsed, a)
                 MediaKind.GIF -> st.media.gif?.let { g ->
                     val r = aspectFit(g.intrinsicWidth.toFloat(), g.intrinsicHeight.toFloat(), media)
-                    g.alpha = alpha255
-                    g.setBounds(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
-                    g.draw(canvas)
+                    g.alpha = a; g.setBounds(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt()); g.draw(canvas)
                 }
-                MediaKind.VIDEO -> { // aperçu : indicateur ▶
-                    drawPlayGlyph(canvas, media, alpha255)
-                }
-                MediaKind.IMAGE -> st.media.still?.let { drawBitmapFit(canvas, it, media, alpha255) }
+                MediaKind.VIDEO -> drawPlayGlyph(canvas, media, a)
+                MediaKind.IMAGE -> st.media.still?.let { drawBitmapFit(canvas, it, media, a) }
             }
         }
         canvas.restore()
 
-        // Barre de progression verte en bas du média
+        // Barre de progression verte
         val frac = if (st.duration > 0) (st.elapsed / st.duration).coerceIn(0.0, 1.0) else 0.0
-        if (frac > 0) {
-            val h = max(3f, canvasW * 0.007f)
-            canvas.save()
-            canvas.clipPath(clip)
-            p.reset(); p.isAntiAlias = true
-            p.color = withAlpha(OverlayTheme.green, (0.9 * alpha255).toInt())
-            canvas.drawRect(media.left, media.bottom - h, media.left + media.width() * frac.toFloat(), media.bottom, p)
+        if (frac > 0 && !ev.cutShort) {
+            val hbar = dp(4f)
+            canvas.save(); canvas.clipPath(clip)
+            p.reset(); p.isAntiAlias = true; p.color = withAlpha(OverlayTheme.green, (0.9 * a).toInt())
+            canvas.drawRect(media.left, media.bottom - hbar, media.left + media.width() * frac.toFloat(), media.bottom, p)
             canvas.restore()
         }
 
-        // En-tête : pastille avatar (anneau vert) + pseudo, à cheval sur le bord haut
-        if (showHeader) drawHeader(canvas, ev.sender, st.media.avatar, media, canvasW, alpha255)
+        // En-tête : avatar (anneau vert) + pseudo contouré, SANS pastille
+        if (!ev.noPseudo && !fullscreen) drawHeader(canvas, ev.sender, st.media.avatar, media, a)
 
-        // Légende « meme » blanche contourée, chevauche le bas du média
-        if (hasCaption) drawCaption(canvas, ev.text, media, canvasW, alpha255)
+        // Croix de fermeture (toujours présente, symétrique à l'avatar)
+        drawClose(canvas, media, a)
+
+        // Légende « meme » blanche contourée
+        if (!fullscreen && ev.text.isNotBlank()) drawCaption(canvas, ev.text, media, a)
 
         canvas.restore()
-    }
-
-    // ───────────────────────── mise en page ─────────────────────────
-
-    class Layout(val rect: RectF, val radius: Float)
-
-    private fun computeLayout(natW0: Float, natH0: Float, canvasW: Float, canvasH: Float,
-                              fullscreen: Boolean, hasCaption: Boolean, isAudio: Boolean): Layout {
-        val natW = max(1f, natW0); val natH = max(1f, natH0)
-        if (fullscreen) {
-            val s = min(canvasW / natW, canvasH / natH)
-            val w = natW * s; val h = natH * s
-            return Layout(RectF((canvasW - w) / 2, (canvasH - h) / 2, (canvasW - w) / 2 + w, (canvasH - h) / 2 + h), 0f)
-        }
-        val side = canvasW * 0.045f
-        val top = canvasH * 0.10f
-        val bottom = if (hasCaption) canvasH * 0.16f else canvasH * 0.055f
-        val maxW = canvasW - 2 * side
-        val maxH = canvasH - top - bottom
-        val maxUpscale = if (isAudio) 1.0f else 2.0f
-        val scale = min(min(maxW / natW, maxH / natH), maxUpscale)
-        var w = (natW * scale)
-        var h = (natH * scale)
-        if (w < canvasW * 0.3f) { val k = (canvasW * 0.3f) / w; w = canvasW * 0.3f; h = min(maxH, h * k) }
-        val x = (canvasW - w) / 2
-        val radius = max(14f, min(w, h) * 0.055f)
-        return Layout(RectF(x, top, x + w, top + h), radius)
     }
 
     // ───────────────────────── éléments ─────────────────────────
@@ -197,108 +212,138 @@ class OverlayView @JvmOverloads constructor(
         return RectF(rect.centerX() - dw / 2, rect.centerY() - dh / 2, rect.centerX() + dw / 2, rect.centerY() + dh / 2)
     }
 
-    private fun drawBitmapFit(canvas: Canvas, bmp: Bitmap, rect: RectF, alpha255: Int) {
+    private fun drawBitmapFit(canvas: Canvas, bmp: Bitmap, rect: RectF, a: Int) {
         val r = aspectFit(bmp.width.toFloat(), bmp.height.toFloat(), rect)
-        p.reset(); p.isAntiAlias = true; p.isFilterBitmap = true; p.alpha = alpha255
+        p.reset(); p.isAntiAlias = true; p.isFilterBitmap = true; p.alpha = a
         canvas.drawBitmap(bmp, null, r, p)
     }
 
-    private fun drawPlayGlyph(canvas: Canvas, rect: RectF, alpha255: Int) {
-        p.reset(); p.isAntiAlias = true
-        p.color = withAlpha(Color.WHITE, (0.85 * alpha255).toInt())
+    private fun drawPlayGlyph(canvas: Canvas, rect: RectF, a: Int) {
+        p.reset(); p.isAntiAlias = true; p.color = withAlpha(Color.WHITE, (0.85 * a).toInt())
         val cx = rect.centerX(); val cy = rect.centerY(); val s = min(rect.width(), rect.height()) * 0.12f
-        val tri = Path().apply {
-            moveTo(cx - s * 0.5f, cy - s); lineTo(cx - s * 0.5f, cy + s); lineTo(cx + s, cy); close()
-        }
-        canvas.drawPath(tri, p)
+        canvas.drawPath(Path().apply { moveTo(cx - s * 0.5f, cy - s); lineTo(cx - s * 0.5f, cy + s); lineTo(cx + s, cy); close() }, p)
     }
 
-    private fun drawHeader(canvas: Canvas, sender: String, avatar: Bitmap?, media: RectF, canvasW: Float, alpha255: Int) {
-        val avatarSize = canvasW * 0.11f
-        val pad = avatarSize * 0.09f
-        val senderSize = avatarSize * 0.42f
-        textPaint.reset(); textPaint.isAntiAlias = true
-        textPaint.typeface = OverlayTheme.senderTypeface
-        textPaint.textSize = senderSize
-        textPaint.color = withAlpha(Color.WHITE, alpha255)
-        val maxNameW = min(canvasW * 0.55f, 420f)
-        val nameW = min(textPaint.measureText(sender), maxNameW)
+    private fun drawHeader(canvas: Canvas, sender: String, avatar: Bitmap?, media: RectF, a: Int) {
+        val lineY = media.top                       // avatar centré sur le bord haut du média
+        val avLeft = media.left + dp(8f)
+        val av = RectF(avLeft, lineY - avatarD / 2, avLeft + avatarD, lineY + avatarD / 2)
 
-        val pillH = avatarSize + pad * 2
-        val pillW = pad + avatarSize + avatarSize * 0.22f + nameW + avatarSize * 0.38f
-        val pillX = media.left + canvasW * 0.014f
-        val pillY = media.top - pillH * 0.55f
-        val pill = RectF(pillX, pillY, pillX + pillW, pillY + pillH)
-
-        // Pastille
+        // Ombre douce du disque
         p.reset(); p.isAntiAlias = true
-        p.color = withAlpha(OverlayTheme.pillBg, alpha255); p.style = Paint.Style.FILL
-        canvas.drawRoundRect(pill, pillH / 2, pillH / 2, p)
-        p.color = withAlpha(OverlayTheme.pillBorder, alpha255); p.style = Paint.Style.STROKE; p.strokeWidth = 1f
-        canvas.drawRoundRect(pill, pillH / 2, pillH / 2, p)
+        p.color = withAlpha(OverlayTheme.avatarBg, a)
+        p.setShadowLayer(dp(7f), 0f, 0f, Color.argb((0.7 * a).toInt(), 0, 0, 0))
+        canvas.drawOval(av, p); p.clearShadowLayer()
 
-        // Avatar + anneau vert
-        val av = RectF(pill.left + pad, pill.top + pad, pill.left + pad + avatarSize, pill.top + pad + avatarSize)
-        p.reset(); p.isAntiAlias = true; p.color = withAlpha(OverlayTheme.avatarBg, alpha255); p.style = Paint.Style.FILL
-        canvas.drawOval(av, p)
         if (avatar != null) {
+            val inner = RectF(av.left + dp(4f), av.top + dp(4f), av.right - dp(4f), av.bottom - dp(4f))
             val shader = BitmapShader(avatar, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            val s = max(av.width() / avatar.width, av.height() / avatar.height)
-            val m = android.graphics.Matrix()
-            m.setScale(s, s)
-            m.postTranslate(av.centerX() - avatar.width * s / 2, av.centerY() - avatar.height * s / 2)
-            shader.setLocalMatrix(m)
-            p.reset(); p.isAntiAlias = true; p.alpha = alpha255; p.shader = shader
-            canvas.drawOval(av, p)
-            p.shader = null
+            val s = max(inner.width() / avatar.width, inner.height() / avatar.height)
+            shader.setLocalMatrix(android.graphics.Matrix().apply {
+                setScale(s, s); postTranslate(inner.centerX() - avatar.width * s / 2, inner.centerY() - avatar.height * s / 2)
+            })
+            p.reset(); p.isAntiAlias = true; p.alpha = a; p.shader = shader
+            canvas.drawOval(inner, p); p.shader = null
         }
-        val ring = OverlayTheme.greenRingWidthDp * resources.displayMetrics.density
-        p.reset(); p.isAntiAlias = true; p.style = Paint.Style.STROKE; p.strokeWidth = ring
-        p.color = withAlpha(OverlayTheme.green, alpha255)
-        val inset = ring / 2
-        canvas.drawOval(RectF(av.left + inset, av.top + inset, av.right - inset, av.bottom - inset), p)
+        // Anneau vert (inset)
+        p.reset(); p.isAntiAlias = true; p.style = Paint.Style.STROKE; p.strokeWidth = ringW
+        p.color = withAlpha(OverlayTheme.green, a)
+        canvas.drawOval(RectF(av.left + ringW / 2, av.top + ringW / 2, av.right - ringW / 2, av.bottom - ringW / 2), p)
 
-        // Pseudo
+        // Pseudo : blanc, contour noir 7 dp, sans fond, aligné sur la même ligne
+        val size = dp(27f)
+        configText(textPaint, OverlayTheme.senderTypeface, size, Paint.Align.LEFT)
+        configStroke(strokePaint, OverlayTheme.senderTypeface, size, Paint.Align.LEFT, dp(7f))
+        val maxNameW = min(width * 0.5f, dp(460f))
+        val name = ellipsize(sender, textPaint, maxNameW)
+        val x = av.right + dp(10f)
         val fm = textPaint.fontMetrics
-        val baseline = pill.centerY() - (fm.ascent + fm.descent) / 2
-        val savedCount = canvas.save()
-        canvas.clipRect(av.right + avatarSize * 0.22f, pill.top, av.right + avatarSize * 0.22f + nameW + 4, pill.bottom)
-        canvas.drawText(sender, av.right + avatarSize * 0.22f, baseline, textPaint)
-        canvas.restoreToCount(savedCount)
+        val baseline = lineY - (fm.ascent + fm.descent) / 2 - dp(2f)
+        strokePaint.color = withAlpha(Color.BLACK, a)
+        textPaint.color = withAlpha(Color.WHITE, a)
+        canvas.drawText(name, x, baseline, strokePaint)
+        canvas.drawText(name, x, baseline, textPaint)
     }
 
-    private fun drawCaption(canvas: Canvas, text: String, media: RectF, canvasW: Float, alpha255: Int) {
-        val fontSize = canvasW * 0.072f
-        textPaint.reset(); textPaint.isAntiAlias = true
-        textPaint.typeface = OverlayTheme.captionTypeface
-        textPaint.textSize = fontSize
-        textPaint.textAlign = Paint.Align.CENTER
-        val maxW = min(media.width() - 24f, min(canvasW - 40f, canvasW * 0.92f))
+    private fun drawClose(canvas: Canvas, media: RectF, a: Int) {
+        val cx = media.right - dp(8f) - closeD / 2
+        val cy = media.top
+        val r = closeD / 2
+        // disque sombre
+        p.reset(); p.isAntiAlias = true
+        p.color = Color.argb((0.82 * a).toInt(), 0x12, 0x14, 0x18)
+        p.setShadowLayer(dp(6f), 0f, 0f, Color.argb((0.6 * a).toInt(), 0, 0, 0))
+        canvas.drawCircle(cx, cy, r, p); p.clearShadowLayer()
+        // croix blanche contourée
+        val k = closeD * 0.26f
+        strokePaint.reset(); strokePaint.isAntiAlias = true; strokePaint.style = Paint.Style.STROKE
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        strokePaint.color = withAlpha(Color.BLACK, a); strokePaint.strokeWidth = dp(5.5f)
+        canvas.drawLine(cx - k, cy - k, cx + k, cy + k, strokePaint)
+        canvas.drawLine(cx + k, cy - k, cx - k, cy + k, strokePaint)
+        p.reset(); p.isAntiAlias = true; p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+        p.color = withAlpha(Color.WHITE, a); p.strokeWidth = dp(3f)
+        canvas.drawLine(cx - k, cy - k, cx + k, cy + k, p)
+        canvas.drawLine(cx + k, cy - k, cx - k, cy + k, p)
+    }
 
-        val upper = text.uppercase()
-        val lines = wrap(upper, textPaint, maxW, 3)
-        val lineH = fontSize * 1.08f
-        val totalH = lineH * lines.size
-        val startY = media.bottom - fontSize * 0.75f + lineH * 0.8f
+    private fun drawCaption(canvas: Canvas, text: String, media: RectF, a: Int) {
+        val size = dp(42f)
+        configText(textPaint, OverlayTheme.captionTypeface, size, Paint.Align.CENTER)
+        configStroke(strokePaint, OverlayTheme.captionTypeface, size, Paint.Align.CENTER, dp(9f))
+        val maxW = min(max(media.width() - dp(24f), min(width - dp(40f), dp(720f))), width - 2 * SidePad)
+        val lines = wrap(text.uppercase(), textPaint, maxW, 3)
+        val lineH = size * 1.12f
+        val startY = media.bottom - dp(26f) + lineH * 0.8f
         val cx = media.centerX()
-
-        strokePaint.reset(); strokePaint.isAntiAlias = true
-        strokePaint.typeface = OverlayTheme.captionTypeface
-        strokePaint.textSize = fontSize
-        strokePaint.textAlign = Paint.Align.CENTER
-        strokePaint.style = Paint.Style.STROKE
-        strokePaint.strokeWidth = fontSize * 0.16f
-        strokePaint.strokeJoin = Paint.Join.ROUND
-        strokePaint.color = withAlpha(Color.BLACK, alpha255)
-
-        textPaint.style = Paint.Style.FILL
-        textPaint.color = withAlpha(Color.WHITE, alpha255)
-
+        strokePaint.color = withAlpha(Color.BLACK, a)
+        textPaint.color = withAlpha(Color.WHITE, a)
         for (i in lines.indices) {
             val y = startY + i * lineH
             canvas.drawText(lines[i], cx, y, strokePaint)
             canvas.drawText(lines[i], cx, y, textPaint)
         }
+    }
+
+    private fun drawAudioPanel(canvas: Canvas, rect: RectF, elapsed: Double, a: Int) {
+        p.reset(); p.isAntiAlias = true
+        p.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
+            intArrayOf(OverlayTheme.audioTop, OverlayTheme.audioMid, OverlayTheme.audioBottom),
+            floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+        p.alpha = a; canvas.drawRect(rect, p); p.shader = null
+        val bars = 9; val bw = rect.width() * 0.018f; val gap = bw * 0.9f
+        val total = bars * bw + (bars - 1) * gap; val maxH = rect.height() * 0.4f
+        var x = rect.centerX() - total / 2; val baseY = rect.centerY() + maxH / 2
+        p.reset(); p.isAntiAlias = true; p.color = withAlpha(OverlayTheme.green, a)
+        for (i in 0 until bars) {
+            val level = 0.2 + 0.8 * (0.5 + 0.5 * sin((elapsed + i * 0.7) * 3.0))
+            val h = maxH * level.toFloat()
+            canvas.drawRoundRect(RectF(x, baseY - h, x + bw, baseY), bw / 2, bw / 2, p)
+            x += bw + gap
+        }
+    }
+
+    // ───────────────────────── texte ─────────────────────────
+
+    private fun configText(pt: Paint, tf: android.graphics.Typeface, size: Float, al: Paint.Align) {
+        pt.reset(); pt.isAntiAlias = true; pt.typeface = tf; pt.textSize = size; pt.textAlign = al; pt.style = Paint.Style.FILL
+    }
+    private fun configStroke(pt: Paint, tf: android.graphics.Typeface, size: Float, al: Paint.Align, w: Float) {
+        pt.reset(); pt.isAntiAlias = true; pt.typeface = tf; pt.textSize = size; pt.textAlign = al
+        pt.style = Paint.Style.STROKE; pt.strokeWidth = w; pt.strokeJoin = Paint.Join.ROUND
+    }
+
+    private fun ellipsize(text: String, paint: Paint, maxW: Float): String {
+        if (paint.measureText(text) <= maxW) return text
+        var t = text
+        while (t.isNotEmpty() && paint.measureText("$t…") > maxW) t = t.dropLast(1)
+        return "$t…"
+    }
+
+    private fun captionLines(text: String, maxW: Float): Int {
+        val pt = Paint(Paint.ANTI_ALIAS_FLAG)
+        configText(pt, OverlayTheme.captionTypeface, dp(42f), Paint.Align.CENTER)
+        return wrap(text.uppercase(), pt, maxW, 3).size.coerceAtLeast(1)
     }
 
     private fun wrap(text: String, paint: Paint, maxW: Float, maxLines: Int): List<String> {
@@ -307,15 +352,10 @@ class OverlayView @JvmOverloads constructor(
         var cur = StringBuilder()
         for (w in words) {
             val trial = if (cur.isEmpty()) w else "$cur $w"
-            if (paint.measureText(trial) <= maxW || cur.isEmpty()) {
-                cur = StringBuilder(trial)
-            } else {
-                lines.add(cur.toString()); cur = StringBuilder(w)
-                if (lines.size == maxLines - 1) break
-            }
+            if (paint.measureText(trial) <= maxW || cur.isEmpty()) cur = StringBuilder(trial)
+            else { lines.add(cur.toString()); cur = StringBuilder(w); if (lines.size == maxLines - 1) break }
         }
         if (cur.isNotEmpty() && lines.size < maxLines) lines.add(cur.toString())
-        // Si dépassement, tronquer la dernière ligne avec …
         if (lines.size == maxLines) {
             var last = lines[maxLines - 1]
             while (paint.measureText("$last…") > maxW && last.length > 1) last = last.dropLast(1)
@@ -324,50 +364,19 @@ class OverlayView @JvmOverloads constructor(
         return lines
     }
 
-    private fun drawAudioPanel(canvas: Canvas, rect: RectF, elapsed: Double, alpha255: Int) {
-        p.reset(); p.isAntiAlias = true
-        p.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
-            intArrayOf(OverlayTheme.audioTop, OverlayTheme.audioMid, OverlayTheme.audioBottom),
-            floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
-        p.alpha = alpha255
-        canvas.drawRect(rect, p)
-        p.shader = null
-
-        val barCount = 9
-        val barW = rect.width() * 0.018f
-        val gap = barW * 0.9f
-        val totalW = barCount * barW + (barCount - 1) * gap
-        val maxBarH = rect.height() * 0.4f
-        var x = rect.centerX() - totalW / 2
-        val baseY = rect.centerY() + maxBarH / 2
-        p.reset(); p.isAntiAlias = true; p.color = withAlpha(OverlayTheme.green, alpha255)
-        for (i in 0 until barCount) {
-            val t = elapsed + i * 0.7
-            val level = 0.2 + 0.8 * (0.5 + 0.5 * sin(t * 3.0))
-            val h = maxBarH * level.toFloat()
-            canvas.drawRoundRect(RectF(x, baseY - h, x + barW, baseY), barW / 2, barW / 2, p)
-            x += barW + gap
-        }
-        p.reset(); p.isAntiAlias = true; p.color = withAlpha(Color.WHITE, (0.9 * alpha255).toInt())
-        val noteY = rect.top + rect.height() * 0.28f
-        canvas.drawOval(RectF(rect.centerX() - rect.width() * 0.03f, noteY,
-            rect.centerX() + rect.width() * 0.03f, noteY + rect.width() * 0.045f), p)
-    }
-
     // ───────────────────────── animations ─────────────────────────
 
     class Anim(val opacity: Float, val scale: Float, val translateY: Float)
 
     private fun animation(elapsed: Double, duration: Double, fullscreen: Boolean, isVideo: Boolean): Anim {
-        val inDur = 0.32
-        val exitDur = 0.22
-        val noScale = fullscreen || isVideo    // vidéo : fondu seul (reste aligné avec la TextureView)
+        val inDur = 0.32; val exitDur = 0.22
+        val noScale = fullscreen || isVideo
         if (elapsed < inDur) {
             val t = (elapsed / inDur).toFloat()
             val opacity = min(1.0, elapsed / 0.20).toFloat()
             if (noScale) return Anim(opacity, 1f, 0f)
             val b = backOut(t)
-            return Anim(opacity, 0.88f + 0.12f * b, 24f * (1 - b))
+            return Anim(opacity, 0.88f + 0.12f * b, dp(24f) * (1 - b))
         }
         if (elapsed > duration) {
             val t = min(1.0, (elapsed - duration) / exitDur).toFloat()
@@ -377,11 +386,7 @@ class OverlayView @JvmOverloads constructor(
         return Anim(1f, 1f, 0f)
     }
 
-    private fun backOut(t: Float): Float {
-        val s = 1.5f
-        val p = t - 1
-        return 1 + p * p * ((s + 1) * p + s)
-    }
+    private fun backOut(t: Float): Float { val s = 1.5f; val p = t - 1; return 1 + p * p * ((s + 1) * p + s) }
 
     private fun withAlpha(color: Int, a255: Int): Int {
         val a = (Color.alpha(color) * a255 / 255).coerceIn(0, 255)

@@ -17,8 +17,10 @@ import com.couscouscorp.livechat.discord.Diag
 import com.couscouscorp.livechat.linking.Account
 import com.couscouscorp.livechat.linking.LinkException
 import com.couscouscorp.livechat.linking.LinkPayload
+import com.couscouscorp.livechat.R
 import com.couscouscorp.livechat.linking.SecretStore
 import com.couscouscorp.livechat.overlay.OverlayController
+import com.couscouscorp.livechat.overlay.Prefs
 import com.couscouscorp.livechat.service.OverlayService
 
 class MainActivity : AppCompatActivity() {
@@ -40,6 +42,9 @@ class MainActivity : AppCompatActivity() {
         b.discordBtn.setOnClickListener { openDiscord() }
         b.permBtn.setOnClickListener { requestOverlayPermission() }
         b.unlinkBtn.setOnClickListener { active?.let { unlink(it) } }
+        b.posLeft.setOnClickListener { setAlign(Prefs.Align.LEFT) }
+        b.posCenter.setOnClickListener { setAlign(Prefs.Align.CENTER) }
+        b.posRight.setOnClickListener { setAlign(Prefs.Align.RIGHT) }
 
         OverlayService.onStateChanged = { runOnUiThread { refreshLiveUi() } }
 
@@ -76,8 +81,22 @@ class MainActivity : AppCompatActivity() {
             b.preview.previewMode = true
             OverlayController.addView(b.preview)
             ensureServiceIfPossible()
+            updateAlignButtons()
             refreshLiveUi()
         }
+    }
+
+    private fun setAlign(a: Prefs.Align) {
+        Prefs.setLandscapeAlign(this, a)
+        updateAlignButtons()
+        // L'overlay lit la préférence à la frame suivante : la position change aussitôt.
+    }
+
+    private fun updateAlignButtons() {
+        val cur = Prefs.landscapeAlign(this)
+        b.posLeft.setBackgroundResource(if (cur == Prefs.Align.LEFT) R.drawable.bg_button_brand else R.drawable.bg_input)
+        b.posCenter.setBackgroundResource(if (cur == Prefs.Align.CENTER) R.drawable.bg_button_brand else R.drawable.bg_input)
+        b.posRight.setBackgroundResource(if (cur == Prefs.Align.RIGHT) R.drawable.bg_button_brand else R.drawable.bg_input)
     }
 
     private fun refreshLiveUi() {

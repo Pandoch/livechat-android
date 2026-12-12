@@ -75,6 +75,14 @@ object OverlayController {
 
     fun hasActiveMedia(): Boolean = current != null
 
+    /** Fermeture manuelle (croix) : saute directement en animation de sortie. */
+    fun requestDismiss() {
+        val cur = current ?: return
+        val dur = durationFor(cur)
+        val elapsed = (System.nanoTime() - startNs) / 1_000_000_000.0
+        if (elapsed < dur) startNs = System.nanoTime() - (dur * 1_000_000_000L).toLong()
+    }
+
     // ───────────────────────── boucle ─────────────────────────
 
     private fun tick() {
@@ -89,6 +97,7 @@ object OverlayController {
             }
         } else {
             pushState(null)
+            onFrameTick?.invoke()   // laisse le service masquer la croix quand plus rien n'est affiché
             if (!loading && queue.isNotEmpty()) loadNext()
         }
     }
