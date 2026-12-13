@@ -11,7 +11,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.graphics.RectF
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -50,8 +52,8 @@ class OverlayService : Service() {
     private var textureView: TextureView? = null
     private var player: ExoPlayer? = null
 
-    private var closeRoot: FrameLayout? = null
-    private var closeParams: WindowManager.LayoutParams? = null
+    private var mainParams: WindowManager.LayoutParams? = null
+    private var windowActive = false
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var poller: MediaPoller? = null
@@ -142,23 +144,35 @@ class OverlayService : Service() {
 
     // ───────────────────────── fenêtre overlay ─────────────────────────
 
+    private val idleFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+
+    /**
+     * Pendant l'affichage, la fenêtre n'est PAS « click-through » : depuis Android 12, le système
+     * rend automatiquement transparente à 20 % toute fenêtre overlay qui laisse passer les touches.
+     * Elle est donc réduite à la seule zone du livechat (opaque) ; le reste de l'écran reste utilisable.
+     */
+    private val activeFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+
     private fun buildOverlayWindow() {
         if (root != null) return
-        val type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            type, flags, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START }
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, idleFlags, PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START; alpha = 1f }
 
         val container = FrameLayout(this)
         val tv = TextureView(this).apply {
             visibility = View.GONE
+            isOpaque = true
             clipToOutline = true
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
@@ -171,34 +185,38 @@ class OverlayService : Service() {
         container.addView(ov, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
-        wm.addView(container, lp)
-        root = container; overlayView = ov; textureView = tv
+        // Tap sur la croix → fermeture (les autres taps sur le livechat sont simplement absorbés).
+        container.setOnTouchListener { _, e ->
+            if (e.action == MotionEvent.ACTION_UP) {
+                val cr = ov.closeButtonRect()
+                if (cr != null) {
+                    val pad = 12 * resources.displayMetrics.density
+                    val hit = RectF(cr.left - pad, cr.top - pad, cr.right + pad, cr.bottom + pad)
+                    if (hit.contains(e.x + ov.originX, e.y + ov.originY)) OverlayController.requestDismiss()
+                }
+            }
+            true
+        }
 
-        buildCloseWindow(type)
+        wm.addView(container, lp)
+        root = container; overlayView = ov; textureView = tv; mainParams = lp
     }
 
-    /**
-     * Petite fenêtre TACTILE séparée, juste sous la croix : elle capte le tap de fermeture.
-     * La fenêtre principale reste click-through ; seule cette petite zone intercepte le toucher.
-     */
-    private fun buildCloseWindow(type: Int) {
-        val size = (56 * resources.displayMetrics.density).toInt()
-        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-        val lp = WindowManager.LayoutParams(size, size, type, flags, PixelFormat.TRANSLUCENT).apply {
-            gravity = Gravity.TOP or Gravity.START
-        }
-        val host = FrameLayout(this).apply {
-            visibility = View.GONE
-            addView(View(this@OverlayService).apply {
-                setOnClickListener { OverlayController.requestDismiss() }
-            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        }
-        runCatching { wm.addView(host, lp) }
-        closeRoot = host; closeParams = lp
+    private var cachedScreen: Pair<Int, Int>? = null
+
+    /** Taille réelle de l'écran (orientation courante), mise en cache et rafraîchie à la rotation. */
+    private fun screenSize(): Pair<Int, Int> {
+        cachedScreen?.let { return it }
+        val m = android.util.DisplayMetrics()
+        val dm = getSystemService(android.hardware.display.DisplayManager::class.java)
+        @Suppress("DEPRECATION")
+        dm.getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(m)
+        return (m.widthPixels to m.heightPixels).also { cachedScreen = it }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        cachedScreen = null
     }
 
     private var videoRadius = 0f
@@ -223,37 +241,52 @@ class OverlayService : Service() {
         tv.visibility = View.VISIBLE
     }
 
-    /** Chaque frame : aligne la vidéo sur le média et place la croix tactile sur sa position. */
+    /** Chaque frame : ajuste la fenêtre à la zone du livechat et aligne la vidéo dessus. */
     private fun syncOverlay() {
         val ov = overlayView ?: return
-        val anim = ov.currentAnim()
+        val lp = mainParams ?: return
+        val host = root ?: return
+        val (sw, sh) = screenSize()
+        ov.refW = sw; ov.refH = sh
 
-        // Vidéo
+        val bounds = ov.contentBounds()
+        if (bounds == null) {
+            if (windowActive) {
+                lp.flags = idleFlags; lp.alpha = 1f
+                lp.x = 0; lp.y = 0
+                lp.width = WindowManager.LayoutParams.MATCH_PARENT
+                lp.height = WindowManager.LayoutParams.MATCH_PARENT
+                ov.originX = 0f; ov.originY = 0f
+                runCatching { wm.updateViewLayout(host, lp) }
+                windowActive = false
+            }
+            return
+        }
+
+        val nx = bounds.left.toInt(); val ny = bounds.top.toInt()
+        val nw = kotlin.math.ceil(bounds.right).toInt() - nx
+        val nh = kotlin.math.ceil(bounds.bottom).toInt() - ny
+        if (!windowActive || lp.x != nx || lp.y != ny || lp.width != nw || lp.height != nh) {
+            lp.flags = activeFlags; lp.alpha = 1f
+            lp.x = nx; lp.y = ny; lp.width = nw; lp.height = nh
+            runCatching { wm.updateViewLayout(host, lp) }
+            windowActive = true
+        }
+        ov.originX = nx.toFloat(); ov.originY = ny.toFloat()
+
+        // Vidéo (position relative à la fenêtre)
         val tv = textureView
         if (tv != null && tv.visibility == View.VISIBLE) {
             val rect = ov.currentMediaRect()
             if (rect != null) {
                 videoRadius = ov.currentCornerRadius()
-                val lp = tv.layoutParams as FrameLayout.LayoutParams
+                val vlp = tv.layoutParams as FrameLayout.LayoutParams
                 val w = rect.width().toInt().coerceAtLeast(1)
                 val h = rect.height().toInt().coerceAtLeast(1)
-                if (lp.width != w || lp.height != h) { lp.width = w; lp.height = h; tv.layoutParams = lp }
-                tv.x = rect.left; tv.y = rect.top; tv.alpha = anim.opacity; tv.invalidateOutline()
-            }
-        }
-
-        // Croix de fermeture (fenêtre tactile)
-        val host = closeRoot; val clp = closeParams
-        val cr = ov.closeButtonRect()
-        if (host != null && clp != null) {
-            if (cr == null) {
-                if (host.visibility != View.GONE) host.visibility = View.GONE
-            } else {
-                val nx = (cr.centerX() - clp.width / 2f).toInt()
-                val ny = (cr.centerY() - clp.height / 2f).toInt()
-                if (clp.x != nx || clp.y != ny) { clp.x = nx; clp.y = ny; runCatching { wm.updateViewLayout(host, clp) } }
-                host.alpha = anim.opacity
-                if (host.visibility != View.VISIBLE) host.visibility = View.VISIBLE
+                if (vlp.width != w || vlp.height != h) { vlp.width = w; vlp.height = h; tv.layoutParams = vlp }
+                tv.x = rect.left - nx; tv.y = rect.top - ny
+                tv.alpha = ov.currentAnim().opacity
+                tv.invalidateOutline()
             }
         }
     }
@@ -309,9 +342,8 @@ class OverlayService : Service() {
         OverlayController.onFrameTick = null
         OverlayController.onMediaShown = null
         runCatching { player?.release() }; player = null
-        closeRoot?.let { runCatching { wm.removeView(it) } }
         root?.let { runCatching { wm.removeView(it) } }
-        closeRoot = null; closeParams = null
+        mainParams = null; windowActive = false
         root = null; overlayView = null; textureView = null
         runCatching { wakeLock?.release() }; wakeLock = null
         runCatching { scope.cancel() }

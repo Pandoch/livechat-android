@@ -38,6 +38,17 @@ class OverlayView @JvmOverloads constructor(
     var previewMode: Boolean = false
     private var state: FrameState? = null
 
+    /**
+     * Repère de mise en page : taille de l'ÉCRAN (la fenêtre overlay ne couvre que la zone du
+     * livechat) et position de la fenêtre dans l'écran. 0 = utiliser la taille de la vue (aperçu).
+     */
+    var refW = 0
+    var refH = 0
+    var originX = 0f
+    var originY = 0f
+    private val cwF get() = (if (refW > 0) refW else width).toFloat()
+    private val chF get() = (if (refH > 0) refH else height).toFloat()
+
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -65,7 +76,41 @@ class OverlayView @JvmOverloads constructor(
     }
 
     private fun alignNow(): Prefs.Align =
-        if (width > height) Prefs.landscapeAlign(context) else Prefs.Align.CENTER
+        if (cwF > chF) Prefs.landscapeAlign(context) else Prefs.Align.CENTER
+
+    /**
+     * Zone (repère écran) occupée par le livechat : média + avatar/pseudo + croix + légende + ombre.
+     * Le service y ajuste la fenêtre overlay : le reste de l'écran reste utilisable.
+     */
+    fun contentBounds(): RectF? {
+        val st = state ?: return null
+        val l = computeLayout() ?: return null
+        val ev = st.media.event
+        if (ev.fullscreen) return RectF(0f, 0f, cwF, chF)
+        val r = l.rect
+        val m = dp(28f)
+        var left = r.left - m
+        var right = r.right + m
+        if (!ev.noPseudo) {
+            configText(textPaint, OverlayTheme.senderTypeface, dp(27f), Paint.Align.LEFT)
+            val nameW = min(textPaint.measureText(ev.sender), maxNameW())
+            right = max(right, r.left + dp(8f) + avatarD + dp(10f) + nameW + m)
+        }
+        if (ev.text.isNotBlank()) {
+            configText(textPaint, OverlayTheme.captionTypeface, dp(42f), Paint.Align.CENTER)
+            val lines = wrap(ev.text.uppercase(), textPaint, captionMaxW(r), 3)
+            val widest = lines.maxOfOrNull { textPaint.measureText(it) } ?: 0f
+            left = min(left, r.centerX() - widest / 2 - m)
+            right = max(right, r.centerX() + widest / 2 + m)
+        }
+        val top = r.top - avatarD / 2 - m
+        val bottom = r.bottom + max(l.bottom, dp(24f)) + m
+        return RectF(max(0f, left), max(0f, top), min(cwF, right), min(chF, bottom))
+    }
+
+    private fun maxNameW() = min(cwF * 0.5f, dp(460f))
+    private fun captionMaxW(media: RectF) =
+        min(max(media.width() - dp(24f), min(cwF - dp(40f), dp(720f))), cwF - 2 * SidePad)
 
     fun currentMediaRect(): RectF? = computeLayout()?.rect
     fun currentCornerRadius(): Float = computeLayout()?.radius ?: 0f
@@ -89,7 +134,7 @@ class OverlayView @JvmOverloads constructor(
 
     private fun computeLayout(): Layout? {
         val st = state ?: return null
-        val cw = width.toFloat(); val ch = height.toFloat()
+        val cw = cwF; val ch = chF
         if (cw <= 0 || ch <= 0) return null
         val ev = st.media.event
         val natW = max(1f, st.media.naturalW); val natH = max(1f, st.media.naturalH)
@@ -133,8 +178,7 @@ class OverlayView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         val st = state ?: return
         val ev = st.media.event
-        val cw = width.toFloat(); val ch = height.toFloat()
-        if (cw <= 0 || ch <= 0) return
+        if (cwF <= 0 || chF <= 0) return
         val layout = computeLayout() ?: return
         val media = layout.rect
         val fullscreen = ev.fullscreen
@@ -146,14 +190,15 @@ class OverlayView @JvmOverloads constructor(
         val a = (anim.opacity * 255).toInt().coerceIn(0, 255)
 
         canvas.save()
-        canvas.translate(cw / 2f, ch / 2f)
+        canvas.translate(-originX, -originY)              // repère écran → repère fenêtre
+        canvas.translate(media.centerX(), media.centerY())  // rebond autour du média
         canvas.scale(anim.scale, anim.scale)
-        canvas.translate(-cw / 2f, -ch / 2f + anim.translateY)
+        canvas.translate(-media.centerX(), -media.centerY() + anim.translateY)
 
         val radius = if (fullscreen) 0f else layout.radius
 
-        // Ombre portée (décalée de 6 px, floutée)
-        if (!fullscreen) {
+        // Ombre portée (décalée de 6 px, floutée) — jamais par-dessus une vidéo
+        if (!fullscreen && !isVideoWindow) {
             p.reset(); p.isAntiAlias = true
             p.color = Color.argb((0.5 * a).toInt(), 0, 0, 0)
             p.setShadowLayer(dp(26f), 0f, dp(6f), Color.argb((0.5 * a).toInt(), 0, 0, 0))
@@ -254,8 +299,7 @@ class OverlayView @JvmOverloads constructor(
         val size = dp(27f)
         configText(textPaint, OverlayTheme.senderTypeface, size, Paint.Align.LEFT)
         configStroke(strokePaint, OverlayTheme.senderTypeface, size, Paint.Align.LEFT, dp(7f))
-        val maxNameW = min(width * 0.5f, dp(460f))
-        val name = ellipsize(sender, textPaint, maxNameW)
+        val name = ellipsize(sender, textPaint, maxNameW())
         val x = av.right + dp(10f)
         val fm = textPaint.fontMetrics
         val baseline = lineY - (fm.ascent + fm.descent) / 2 - dp(2f)
@@ -291,8 +335,7 @@ class OverlayView @JvmOverloads constructor(
         val size = dp(42f)
         configText(textPaint, OverlayTheme.captionTypeface, size, Paint.Align.CENTER)
         configStroke(strokePaint, OverlayTheme.captionTypeface, size, Paint.Align.CENTER, dp(9f))
-        val maxW = min(max(media.width() - dp(24f), min(width - dp(40f), dp(720f))), width - 2 * SidePad)
-        val lines = wrap(text.uppercase(), textPaint, maxW, 3)
+        val lines = wrap(text.uppercase(), textPaint, captionMaxW(media), 3)
         val lineH = size * 1.12f
         val startY = media.bottom - dp(26f) + lineH * 0.8f
         val cx = media.centerX()
